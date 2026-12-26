@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"webterm/internal/audit"
+	"webterm/internal/auth"
 	"webterm/internal/inventory"
 	"webterm/internal/sftpx"
 )
@@ -62,7 +63,7 @@ func (h *Handler) openFS(w http.ResponseWriter, r *http.Request, op string) (*in
 	}
 	cli, err := h.open(host)
 	if err != nil {
-		h.alog.Write(map[string]any{"ev": "file_op", "op": op, "host": host.ID, "err": err.Error()})
+		h.alog.Write(map[string]any{"ev": "file_op", "op": op, "host": host.ID, "by": byOf(r), "err": err.Error()})
 		fail(w, http.StatusBadGateway, "连接目标主机失败: "+err.Error())
 		return nil, nil, false
 	}
@@ -83,7 +84,7 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "读取目录失败: "+err.Error())
 		return
 	}
-	h.alog.Write(map[string]any{"ev": "file_op", "op": "list", "host": host.ID, "path": dir, "n": len(entries)})
+	h.alog.Write(map[string]any{"ev": "file_op", "op": "list", "host": host.ID, "by": byOf(r), "path": dir, "n": len(entries)})
 	reply(w, http.StatusOK, map[string]any{"ok": true, "path": dir, "parent": parentOf(dir), "entries": entries})
 }
 
@@ -108,7 +109,7 @@ func (h *Handler) Download(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Length", itoa(size))
 	w.Header().Set("Content-Disposition", `attachment; filename="`+safeName(name)+`"; filename*=UTF-8''`+url.PathEscape(name))
 	n, err := io.Copy(w, rc)
-	h.alog.Write(map[string]any{"ev": "file_op", "op": "download", "host": host.ID, "path": target, "bytes": n, "err": errStr(err)})
+	h.alog.Write(map[string]any{"ev": "file_op", "op": "download", "host": host.ID, "by": byOf(r), "path": target, "bytes": n, "err": errStr(err)})
 }
 
 // Upload 处理 POST /api/upload?host=&dir=&name=（请求体即文件内容）
@@ -128,11 +129,11 @@ func (h *Handler) Upload(w http.ResponseWriter, r *http.Request) {
 	body := http.MaxBytesReader(w, r.Body, maxUpload)
 	n, err := cli.Save(dir, name, body)
 	if err != nil {
-		h.alog.Write(map[string]any{"ev": "file_op", "op": "upload", "host": host.ID, "path": path.Join(dir, name), "ok": false, "err": err.Error()})
+		h.alog.Write(map[string]any{"ev": "file_op", "op": "upload", "host": host.ID, "by": byOf(r), "path": path.Join(dir, name), "ok": false, "err": err.Error()})
 		fail(w, http.StatusInternalServerError, "写入失败: "+err.Error())
 		return
 	}
-	h.alog.Write(map[string]any{"ev": "file_op", "op": "upload", "host": host.ID, "path": path.Join(dir, name), "bytes": n, "ok": true})
+	h.alog.Write(map[string]any{"ev": "file_op", "op": "upload", "host": host.ID, "by": byOf(r), "path": path.Join(dir, name), "bytes": n, "ok": true})
 	reply(w, http.StatusOK, map[string]any{"ok": true, "bytes": n})
 }
 
@@ -153,7 +154,7 @@ func (h *Handler) Mkdir(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "创建目录失败: "+err.Error())
 		return
 	}
-	h.alog.Write(map[string]any{"ev": "file_op", "op": "mkdir", "host": host.ID, "path": target})
+	h.alog.Write(map[string]any{"ev": "file_op", "op": "mkdir", "host": host.ID, "by": byOf(r), "path": target})
 	reply(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -167,12 +168,20 @@ func (h *Handler) Remove(w http.ResponseWriter, r *http.Request) {
 
 	target := sftpx.Clean(r.URL.Query().Get("path"))
 	if err := cli.Remove(target); err != nil {
-		h.alog.Write(map[string]any{"ev": "file_op", "op": "remove", "host": host.ID, "path": target, "ok": false, "err": err.Error()})
+		h.alog.Write(map[string]any{"ev": "file_op", "op": "remove", "host": host.ID, "by": byOf(r), "path": target, "ok": false, "err": err.Error()})
 		fail(w, http.StatusBadRequest, "删除失败: "+err.Error())
 		return
 	}
-	h.alog.Write(map[string]any{"ev": "file_op", "op": "remove", "host": host.ID, "path": target, "ok": true})
+	h.alog.Write(map[string]any{"ev": "file_op", "op": "remove", "host": host.ID, "by": byOf(r), "path": target, "ok": true})
 	reply(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// byOf 取当前登录账号名，写入审计事件；直接调用 handler 的单测没有身份时为空串。
+func byOf(r *http.Request) string {
+	if id, ok := auth.FromContext(r.Context()); ok {
+		return id.Name
+	}
+	return ""
 }
 
 func parentOf(p string) string {

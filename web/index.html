@@ -4,6 +4,7 @@
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>webterm · 运维终端</title>
+<link rel="icon" href="data:," />
 <link rel="stylesheet" href="/vendor/xterm.css" />
 <link rel="stylesheet" href="/style.css" />
 </head>
@@ -23,7 +24,7 @@
   <!-- 主界面 -->
   <div id="app" class="app hidden">
     <aside class="side">
-      <div class="brand">webterm<span id="ver">0.2</span></div>
+      <div class="brand">webterm<span id="ver">0.3</span></div>
       <input id="filter" class="filter" placeholder="过滤主机…" />
       <ul id="hostList" class="hosts"></ul>
       <div class="side-foot">
@@ -36,16 +37,51 @@
         <span id="title">未连接</span>
         <span class="spacer"></span>
         <span id="state" class="badge">空闲</span>
+        <span id="deskTools" class="desk-tools hidden">
+          <button id="btnCad" class="ghost">Ctrl+Alt+Del</button>
+          <button id="btnResize" class="ghost">同步分辨率</button>
+          <button id="btnFull" class="ghost">全屏</button>
+        </span>
         <button id="fit" class="ghost">适配窗口</button>
         <button id="btnFiles" class="ghost">文件</button>
+        <button id="btnMetrics" class="ghost">资源</button>
         <button id="btnAudit" class="ghost">审计</button>
+        <button id="btnAdmin" class="ghost hidden">管理</button>
         <button id="close" class="ghost">断开</button>
       </div>
-      <div id="term" class="term"></div>
-      <div id="hint" class="hint">从左侧选择一台主机建立终端会话</div>
+
+      <div class="stage">
+        <div id="term" class="term"></div>
+
+        <!-- RDP：IronRDP WASM 渲染到 canvas，字节流经 /ws/rdp 中继 -->
+        <div id="rdpStage" class="desk hidden">
+          <canvas id="rdpCanvas" class="rdp-canvas" tabindex="0"></canvas>
+          <div id="rdpOverlay" class="desk-overlay hidden">
+            <div class="desk-box">
+              <div id="rdpOverlayTitle" class="desk-title">RDP 远程桌面</div>
+              <div id="rdpOverlayMsg" class="desk-msg"></div>
+              <button id="rdpRetry" class="ghost primary">重新连接</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- VNC：noVNC 渲染到容器，字节流经 /ws/vnc 中继 -->
+        <div id="vncStage" class="desk hidden">
+          <div id="vncScreen" class="vnc-screen"></div>
+          <div id="vncOverlay" class="desk-overlay hidden">
+            <div class="desk-box">
+              <div id="vncOverlayTitle" class="desk-title">VNC 远程桌面</div>
+              <div id="vncOverlayMsg" class="desk-msg"></div>
+              <button id="vncRetry" class="ghost primary">重新连接</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="hint" class="hint">从左侧选择一台主机建立会话</div>
+      </div>
     </main>
 
-    <!-- 右侧抽屉：文件 / 审计 -->
+    <!-- 右侧抽屉：文件 / 资源 / 审计 / 管理 -->
     <aside id="drawer" class="drawer hidden">
       <div class="drawer-head">
         <span id="drawerTitle" class="title">文件</span>
@@ -62,12 +98,33 @@
         <ul id="fileList" class="filelist"></ul>
       </div>
 
+      <div id="metricsPane" class="drawer-body hidden">
+        <div class="pane-head">
+          <span id="metricsHost" class="pane-sub">未选择主机</span>
+          <span class="spacer"></span>
+          <span id="metricsTime" class="pane-dim"></span>
+          <button id="btnMetricsRefresh" class="ghost">刷新</button>
+        </div>
+        <div id="metricsBody" class="metrics-body"></div>
+      </div>
+
       <div id="auditPane" class="drawer-body hidden">
         <ul id="auditList" class="audit-list"></ul>
       </div>
 
+      <div id="adminPane" class="drawer-body hidden">
+        <div class="tabs">
+          <button id="tabHosts" class="tab active">主机</button>
+          <button id="tabUsers" class="tab">用户</button>
+          <span class="spacer"></span>
+          <button id="btnAdminAdd" class="ghost">新增主机</button>
+        </div>
+        <div id="adminHosts" class="admin-list"></div>
+        <div id="adminUsers" class="admin-list hidden"></div>
+      </div>
+
       <div id="filesTool" class="toolbar">
-        <label class="ghost" for="uploadInput">上传</label>
+        <label id="lblUpload" class="ghost" for="uploadInput">上传</label>
         <input id="uploadInput" type="file" hidden />
         <button id="btnMkdir" class="ghost">新建目录</button>
         <button id="btnRefresh" class="ghost">刷新</button>
@@ -75,7 +132,22 @@
     </aside>
   </div>
 
+  <!-- 通用弹窗（主机 / 用户表单） -->
+  <div id="modal" class="modal hidden">
+    <div class="modal-box">
+      <div class="modal-head">
+        <span id="modalTitle" class="title"></span>
+        <span class="spacer"></span>
+        <button id="modalClose" class="link">关闭</button>
+      </div>
+      <div id="modalBody" class="modal-body"></div>
+      <div id="modalFoot" class="modal-foot"></div>
+    </div>
+  </div>
+
   <script src="/vendor/xterm.js"></script>
   <script src="/app.js"></script>
+  <script src="/desktop.js"></script>
+  <script src="/admin.js"></script>
 </body>
 </html>

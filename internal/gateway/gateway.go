@@ -20,6 +20,7 @@ import (
 	"golang.org/x/crypto/ssh"
 
 	"webterm/internal/audit"
+	"webterm/internal/auth"
 	"webterm/internal/inventory"
 	"webterm/internal/sshx"
 )
@@ -81,6 +82,10 @@ func Handler(store *inventory.Store, alog *audit.Log) http.HandlerFunc {
 		}
 		cols := atoiOr(r.URL.Query().Get("cols"), 120)
 		rows := atoiOr(r.URL.Query().Get("rows"), 32)
+		by := ""
+		if ident, ok := auth.FromContext(r.Context()); ok {
+			by = ident.Name
+		}
 
 		ws, err := up.Upgrade(w, r, nil)
 		if err != nil {
@@ -97,7 +102,7 @@ func Handler(store *inventory.Store, alog *audit.Log) http.HandlerFunc {
 		client, err := sshx.Dial(host)
 		if err != nil {
 			c.send(outMsg{T: "err", M: "SSH 连接失败: " + err.Error()})
-			alog.Write(map[string]any{"ev": "dial_fail", "sid": sid, "host": host.ID, "addr": addr, "err": err.Error()})
+			alog.Write(map[string]any{"ev": "dial_fail", "sid": sid, "host": host.ID, "addr": addr, "by": by, "err": err.Error()})
 			return
 		}
 		defer client.Close()
@@ -132,15 +137,15 @@ func Handler(store *inventory.Store, alog *audit.Log) http.HandlerFunc {
 		}
 
 		c.send(outMsg{T: "state", S: "ready"})
-		alog.Write(map[string]any{"ev": "session_open", "sid": sid, "host": host.ID, "addr": addr, "user": host.User, "cols": cols, "rows": rows})
+		alog.Write(map[string]any{"ev": "session_open", "sid": sid, "host": host.ID, "addr": addr, "user": host.User, "by": by, "cols": cols, "rows": rows})
 
-		cmd := &cmdBuf{log: alog, sid: sid, host: host.ID, user: host.User}
+		cmd := &cmdBuf{log: alog, sid: sid, host: host.ID, user: host.User, by: by}
 		go readLoop(ws, stdin, sess, cmd)
 		go pingLoop(c)
 
 		_ = sess.Wait()
 		cmd.flush() // 收尾：没有以换行结尾的最后一条命令也要落审计
-		alog.Write(map[string]any{"ev": "session_close", "sid": sid, "host": host.ID, "addr": addr, "sec": int(time.Since(started).Seconds()), "cmds": cmd.count})
+		alog.Write(map[string]any{"ev": "session_close", "sid": sid, "host": host.ID, "addr": addr, "by": by, "sec": int(time.Since(started).Seconds()), "cmds": cmd.count})
 		c.send(outMsg{T: "state", S: "closed"})
 	}
 }
@@ -198,6 +203,7 @@ type cmdBuf struct {
 	sid   string
 	host  string
 	user  string
+	by    string
 	line  []byte
 	count int
 }
@@ -232,7 +238,7 @@ func (b *cmdBuf) flush() {
 		return
 	}
 	b.count++
-	b.log.Write(map[string]any{"ev": "cmd", "sid": b.sid, "host": b.host, "user": b.user, "cmd": s, "seq": b.count})
+	b.log.Write(map[string]any{"ev": "cmd", "sid": b.sid, "host": b.host, "user": b.user, "by": b.by, "cmd": s, "seq": b.count})
 }
 
 // cleanLine 去掉 ANSI 转义序列与控制字符，压缩连续空白。

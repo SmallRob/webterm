@@ -2,6 +2,7 @@
   {
     "id": "local",
     "name": "本机测试",
+    "proto": "ssh",
     "addr": "127.0.0.1",
     "port": 22,
     "user": "root",
@@ -12,11 +13,34 @@
   {
     "id": "demo-key",
     "name": "密钥登录示例",
+    "proto": "ssh",
     "addr": "192.0.2.10",
     "port": 22,
     "user": "ops",
     "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n把私钥内容放这里，或改成从文件读取\n-----END OPENSSH PRIVATE KEY-----",
     "env": "prod",
     "tags": ["demo"]
+  },
+  {
+    "id": "win-demo",
+    "name": "Windows 跳板机（RDP 示例）",
+    "proto": "rdp",
+    "addr": "192.0.2.20",
+    "port": 3389,
+    "user": "Administrator",
+    "password": "***",
+    "domain": "CORP",
+    "env": "prod",
+    "tags": ["rdp"]
+  },
+  {
+    "id": "vnc-demo",
+    "name": "VNC 桌面示例",
+    "proto": "vnc",
+    "addr": "192.0.2.21",
+    "port": 5900,
+    "password": "***",
+    "env": "test",
+    "tags": ["vnc"]
   }
 ]

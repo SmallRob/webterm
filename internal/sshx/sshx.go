@@ -1,7 +1,8 @@
-// Package sshx 统一 SSH 拨号与认证，供终端网关与文件传输复用。
+// Package sshx 统一 SSH 拨号与认证，供终端网关、文件传输与资源采集复用。
 package sshx
 
 import (
+	"errors"
 	"net"
 	"strconv"
 	"time"
@@ -26,6 +27,33 @@ func Dial(h *inventory.Host) (*ssh.Client, error) {
 		Timeout:         12 * time.Second,
 	}
 	return ssh.Dial("tcp", Addr(h), cfg)
+}
+
+// DialWithin 在总时限内完成 TCP、握手与认证。
+//
+// ssh.Dial 的 Timeout 只约束 TCP 拨号；握手阶段（版本交换、认证）对端半通不通时会一直挂着，
+// 所以再加一层整体超时，超时后丢弃迟到返回的连接。
+func DialWithin(h *inventory.Host, d time.Duration) (*ssh.Client, error) {
+	type res struct {
+		c   *ssh.Client
+		err error
+	}
+	ch := make(chan res, 1)
+	go func() {
+		c, err := Dial(h)
+		ch <- res{c: c, err: err}
+	}()
+	select {
+	case r := <-ch:
+		return r.c, r.err
+	case <-time.After(d):
+		go func() {
+			if r := <-ch; r.c != nil {
+				_ = r.c.Close()
+			}
+		}()
+		return nil, errors.New("连接目标主机超时")
+	}
 }
 
 func authMethods(h *inventory.Host) []ssh.AuthMethod {

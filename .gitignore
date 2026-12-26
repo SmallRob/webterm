@@ -1,6 +1,7 @@
 # 运行时真实配置（含密码哈希与主机凭据），永不入库
 config.json
 hosts.json
+users.json
 audit.jsonl
 
 # 构建产物

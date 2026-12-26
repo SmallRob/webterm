@@ -11,7 +11,8 @@ import (
 	"strings"
 )
 
-// Admin 是唯一的运维登录账号。密码只存 bcrypt 哈希。
+// Admin 仅作首次启动的种子账号：users.json 不存在时用它创建首个管理员。
+// 之后用户与密码都在 users.json 里管理（页面「管理」或 `webterm -reset`）。
 type Admin struct {
 	User         string `json:"user"`
 	PasswordHash string `json:"password_hash"`
@@ -24,6 +25,7 @@ type Config struct {
 	MaxLoginFail  int    `json:"max_login_fail"`
 	LockMinutes   int    `json:"lock_minutes"`
 	HostsFile     string `json:"hosts_file"`
+	UsersFile     string `json:"users_file"`
 	AuditFile     string `json:"audit_file"`
 	WWWRoot       string `json:"www_root"`
 	Admin         Admin  `json:"admin"`
@@ -45,6 +47,9 @@ func defaults(c *Config) {
 	if strings.TrimSpace(c.HostsFile) == "" {
 		c.HostsFile = "hosts.json"
 	}
+	if strings.TrimSpace(c.UsersFile) == "" {
+		c.UsersFile = "users.json"
+	}
 	if strings.TrimSpace(c.AuditFile) == "" {
 		c.AuditFile = "audit.jsonl"
 	}
@@ -53,15 +58,15 @@ func defaults(c *Config) {
 	}
 }
 
-func (c *Config) validate() error {
-	if strings.TrimSpace(c.Admin.User) == "" {
-		return fmt.Errorf("config: admin.user 不能为空")
-	}
-	if !strings.HasPrefix(c.Admin.PasswordHash, "$2") {
-		return fmt.Errorf("config: admin.password_hash 必须是 bcrypt 哈希，用 `webterm -hash 你的密码` 生成")
-	}
-	return nil
+// NeedsSeed 判断是否需要用 config.admin 播种首个管理员（用户文件尚不存在）。
+func (c *Config) NeedsSeed() bool {
+	_, err := os.Stat(c.UsersFile)
+	return os.IsNotExist(err)
 }
+
+// validate 目前只做占位：首个管理员的合法性在 SeedAdmin 时校验
+// （这样即使 config.admin 种子无效，`webterm -reset` 仍能找回账号）。
+func (c *Config) validate() error { return nil }
 
 // Load 读取并校验配置文件。
 func Load(path string) (*Config, error) {

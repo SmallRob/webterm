@@ -1,12 +1,12 @@
-// Package auth 提供单管理员会话认证、登录失败锁定与密码哈希工具。
+// Package auth 提供多用户会话认证、角色/主机授权判断、登录失败锁定与密码哈希工具。
 //
 // 与常见网关的差异：会话 token 只存在内存（进程重启即全部失效），
 // 不做 JWT；token 随机 32 字节，Cookie 为 HttpOnly + SameSite=Lax。
 package auth
 
 import (
+	"context"
 	"crypto/rand"
-	"crypto/subtle"
 	"encoding/hex"
 	"errors"
 	"net"
@@ -21,12 +21,52 @@ import (
 // CookieName 是会话 Cookie 名。
 const CookieName = "wt_session"
 
-var (
-	// ErrBadCredential 用户名或密码错误（对外不区分两者）。
-	ErrBadCredential = errors.New("账号或密码错误")
-	// ErrLocked 连续失败次数过多，暂时锁定。
-	ErrLocked = errors.New("失败次数过多，已临时锁定该来源")
-)
+// ErrLocked 连续失败次数过多，暂时锁定。
+var ErrLocked = errors.New("失败次数过多，已临时锁定该来源")
+
+// dummyHash 用于账号不存在时仍然做一次 bcrypt 比较，避免按响应时间枚举账号。
+var dummyHash []byte
+
+func init() {
+	h, _ := bcrypt.GenerateFromPassword([]byte("webterm-timing-equalizer"), bcrypt.DefaultCost)
+	dummyHash = h
+}
+
+// Identity 是请求上下文里的登录身份。角色与授权主机每次请求都从用户库现取，
+// 管理员改完授权后无需重新登录即生效。
+type Identity struct {
+	Name    string   `json:"user"`
+	Display string   `json:"display,omitempty"`
+	Role    Role     `json:"role"`
+	Hosts   []string `json:"hosts"`
+}
+
+// IsAdmin 是否为管理员。
+func (i Identity) IsAdmin() bool { return i.Role == RoleAdmin }
+
+// CanOperate 是否可以建立终端/桌面会话与写文件（admin 与 operator）。
+func (i Identity) CanOperate() bool { return i.Role == RoleAdmin || i.Role == RoleOperator }
+
+// CanHost 判断是否有权访问某台主机。管理员不受限制。
+func (i Identity) CanHost(hostID string) bool {
+	if i.Role == RoleAdmin {
+		return true
+	}
+	for _, h := range i.Hosts {
+		if h == "*" || h == hostID {
+			return true
+		}
+	}
+	return false
+}
+
+func identityOf(u *User) Identity {
+	hosts := append([]string(nil), u.Hosts...)
+	if hosts == nil {
+		hosts = []string{}
+	}
+	return Identity{Name: u.Name, Display: u.Display, Role: u.Role, Hosts: hosts}
+}
 
 type session struct {
 	user    string
@@ -38,11 +78,23 @@ type failState struct {
 	until time.Time
 }
 
+type ctxKey struct{}
+
+// WithIdentity 把登录身份放进请求上下文。
+func WithIdentity(ctx context.Context, id Identity) context.Context {
+	return context.WithValue(ctx, ctxKey{}, id)
+}
+
+// FromContext 从请求上下文取登录身份（由鉴权中间件写入）。
+func FromContext(ctx context.Context) (Identity, bool) {
+	id, ok := ctx.Value(ctxKey{}).(Identity)
+	return id, ok
+}
+
 // Manager 管理会话与失败计数。
 type Manager struct {
 	mu       sync.Mutex
-	user     string
-	hash     []byte
+	store    *Store
 	ttl      time.Duration
 	maxFail  int
 	lockFor  time.Duration
@@ -51,10 +103,9 @@ type Manager struct {
 }
 
 // NewManager 构造会话管理器。
-func NewManager(user, bcryptHash string, ttl time.Duration, maxFail int, lockFor time.Duration) *Manager {
+func NewManager(store *Store, ttl time.Duration, maxFail int, lockFor time.Duration) *Manager {
 	return &Manager{
-		user:     user,
-		hash:     []byte(bcryptHash),
+		store:    store,
 		ttl:      ttl,
 		maxFail:  maxFail,
 		lockFor:  lockFor,
@@ -69,34 +120,34 @@ func HashPassword(pw string) (string, error) {
 	return string(b), err
 }
 
-// Login 校验凭据并返回新会话 token。
-func (m *Manager) Login(ip, user, pw string) (string, time.Time, error) {
+// Login 校验凭据并返回登录身份与新会话 token。
+func (m *Manager) Login(ip, user, pw string) (Identity, string, time.Time, error) {
 	m.mu.Lock()
 	if f, ok := m.fails[ip]; ok && f.until.After(time.Now()) {
 		left := time.Until(f.until).Round(time.Second)
 		m.mu.Unlock()
-		return "", time.Time{}, errors.New(ErrLocked.Error() + "，剩余 " + left.String())
+		return Identity{}, "", time.Time{}, errors.New(ErrLocked.Error() + "，剩余 " + left.String())
 	}
 	m.mu.Unlock()
 
-	userOK := subtle.ConstantTimeCompare([]byte(user), []byte(m.user)) == 1
-	pwOK := bcrypt.CompareHashAndPassword(m.hash, []byte(pw)) == nil
-	if !userOK || !pwOK {
-		m.noteFail(ip)
-		return "", time.Time{}, ErrBadCredential
+	u, err := m.store.Authenticate(user, pw)
+	if err != nil {
+		if !errors.Is(err, ErrDisabled) {
+			m.noteFail(ip)
+		}
+		return Identity{}, "", time.Time{}, err
 	}
 
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	delete(m.fails, ip)
 	tok, err := newToken()
 	if err != nil {
-		m.mu.Unlock()
-		return "", time.Time{}, err
+		return Identity{}, "", time.Time{}, err
 	}
 	exp := time.Now().Add(m.ttl)
-	m.sessions[tok] = &session{user: user, expires: exp}
-	m.mu.Unlock()
-	return tok, exp, nil
+	m.sessions[tok] = &session{user: u.Name, expires: exp}
+	return identityOf(u), tok, exp, nil
 }
 
 func (m *Manager) noteFail(ip string) {
@@ -114,29 +165,51 @@ func (m *Manager) noteFail(ip string) {
 	}
 }
 
-// Get 校验 token 并顺延有效期。
-func (m *Manager) Get(tok string) (string, bool) {
+// Get 校验 token 并顺延有效期；账号被删除或停用时会话立即失效。
+func (m *Manager) Get(tok string) (Identity, bool) {
 	if tok == "" {
-		return "", false
+		return Identity{}, false
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	s, ok := m.sessions[tok]
 	if !ok {
-		return "", false
+		m.mu.Unlock()
+		return Identity{}, false
 	}
 	if time.Now().After(s.expires) {
 		delete(m.sessions, tok)
-		return "", false
+		m.mu.Unlock()
+		return Identity{}, false
 	}
 	s.expires = time.Now().Add(m.ttl)
-	return s.user, true
+	user := s.user
+	m.mu.Unlock()
+
+	u, ok := m.store.Get(user)
+	if !ok || u.Disabled {
+		m.mu.Lock()
+		delete(m.sessions, tok)
+		m.mu.Unlock()
+		return Identity{}, false
+	}
+	return identityOf(u), true
 }
 
 // Drop 注销 token。
 func (m *Manager) Drop(tok string) {
 	m.mu.Lock()
 	delete(m.sessions, tok)
+	m.mu.Unlock()
+}
+
+// DropUser 踢掉某个账号的全部会话（改密、停用、删除后调用）。
+func (m *Manager) DropUser(name string) {
+	m.mu.Lock()
+	for tok, s := range m.sessions {
+		if s.user == name {
+			delete(m.sessions, tok)
+		}
+	}
 	m.mu.Unlock()
 }
 
@@ -159,7 +232,7 @@ func (m *Manager) SetCookie(w http.ResponseWriter, tok string, exp time.Time, se
 // ClearCookie 清除会话 Cookie。
 func (m *Manager) ClearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name:     CookieName, Value: "", Path: "/", HttpOnly: true,
+		Name: CookieName, Value: "", Path: "/", HttpOnly: true,
 		SameSite: http.SameSiteLaxMode, MaxAge: -1,
 	})
 }
@@ -170,19 +243,6 @@ func Token(r *http.Request) string {
 		return c.Value
 	}
 	return ""
-}
-
-// Require 是认证中间件：未登录直接 401，不重定向（前端自己处理跳转）。
-func (m *Manager) Require(next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := m.Get(Token(r)); !ok {
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.WriteHeader(http.StatusUnauthorized)
-			_, _ = w.Write([]byte(`{"ok":false,"error":"未登录或会话已过期"}`))
-			return
-		}
-		next(w, r)
-	}
 }
 
 // ClientIP 取来源地址（用于失败计数，不长期留存）。

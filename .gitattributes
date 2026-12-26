@@ -12,3 +12,5 @@
 *.exe  binary
 *.png  binary
 *.jpg  binary
+
+*.wasm binary
