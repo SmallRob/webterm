@@ -1,0 +1,13 @@
+{
+  "listen": "127.0.0.1:18080",
+  "session_ttl_min": 480,
+  "max_login_fail": 5,
+  "lock_minutes": 10,
+  "hosts_file": "hosts.json",
+  "audit_file": "audit.jsonl",
+  "www_root": "web",
+  "admin": {
+    "user": "admin",
+    "password_hash": "$2a$10$REPLACE_WITH_YOUR_OWN_BCRYPT_HASH"
+  }
+}

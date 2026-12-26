@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>webterm · 运维终端</title>
+<link rel="stylesheet" href="/vendor/xterm.css" />
+<link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- 登录层 -->
+  <div id="login" class="login hidden">
+    <form id="loginForm" class="card" autocomplete="off">
+      <h1>webterm</h1>
+      <p class="sub">运维终端网关 · 请登录</p>
+      <label>账号<input id="user" name="username" autocomplete="username" required /></label>
+      <label>密码<input id="pass" type="password" name="password" autocomplete="current-password" required /></label>
+      <button id="loginBtn" type="submit">登录</button>
+      <p id="loginErr" class="err"></p>
+    </form>
+  </div>
+
+  <!-- 主界面 -->
+  <div id="app" class="app hidden">
+    <aside class="side">
+      <div class="brand">webterm<span id="ver">0.2</span></div>
+      <input id="filter" class="filter" placeholder="过滤主机…" />
+      <ul id="hostList" class="hosts"></ul>
+      <div class="side-foot">
+        <span id="whoami">-</span>
+        <button id="logout" class="link">退出</button>
+      </div>
+    </aside>
+    <main class="main">
+      <div class="bar">
+        <span id="title">未连接</span>
+        <span class="spacer"></span>
+        <span id="state" class="badge">空闲</span>
+        <button id="fit" class="ghost">适配窗口</button>
+        <button id="btnFiles" class="ghost">文件</button>
+        <button id="btnAudit" class="ghost">审计</button>
+        <button id="close" class="ghost">断开</button>
+      </div>
+      <div id="term" class="term"></div>
+      <div id="hint" class="hint">从左侧选择一台主机建立终端会话</div>
+    </main>
+
+    <!-- 右侧抽屉：文件 / 审计 -->
+    <aside id="drawer" class="drawer hidden">
+      <div class="drawer-head">
+        <span id="drawerTitle" class="title">文件</span>
+        <span class="spacer"></span>
+        <button id="drawerClose" class="link">关闭</button>
+      </div>
+
+      <div id="filesPane" class="drawer-body">
+        <div class="pathbar">
+          <button id="btnUp" class="ghost" title="上级目录">↑</button>
+          <input id="pathInput" placeholder="/root" spellcheck="false" />
+          <button id="btnGo" class="ghost">前往</button>
+        </div>
+        <ul id="fileList" class="filelist"></ul>
+      </div>
+
+      <div id="auditPane" class="drawer-body hidden">
+        <ul id="auditList" class="audit-list"></ul>
+      </div>
+
+      <div id="filesTool" class="toolbar">
+        <label class="ghost" for="uploadInput">上传</label>
+        <input id="uploadInput" type="file" hidden />
+        <button id="btnMkdir" class="ghost">新建目录</button>
+        <button id="btnRefresh" class="ghost">刷新</button>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/vendor/xterm.js"></script>
+  <script src="/app.js"></script>
+</body>
+</html>

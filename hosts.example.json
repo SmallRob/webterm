@@ -1,0 +1,22 @@
+[
+  {
+    "id": "local",
+    "name": "本机测试",
+    "addr": "127.0.0.1",
+    "port": 22,
+    "user": "root",
+    "password": "",
+    "env": "test",
+    "tags": ["local"]
+  },
+  {
+    "id": "demo-key",
+    "name": "密钥登录示例",
+    "addr": "192.0.2.10",
+    "port": 22,
+    "user": "ops",
+    "private_key": "-----BEGIN OPENSSH PRIVATE KEY-----\n把私钥内容放这里，或改成从文件读取\n-----END OPENSSH PRIVATE KEY-----",
+    "env": "prod",
+    "tags": ["demo"]
+  }
+]
